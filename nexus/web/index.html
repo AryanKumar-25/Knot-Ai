@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Knot</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside class="sidebar" id="sidebar" aria-label="Chats">
+    <div class="wordmark">Knot</div>
+    <button class="new-chat" id="new-chat" type="button">New chat</button>
+    <div class="chat-list-label">Chats</div>
+    <ul class="chat-list" id="chat-list"></ul>
+    <div class="sidebar-footer">Model <span class="model" id="model-name">...</span></div>
+  </aside>
+  <div class="backdrop" id="backdrop"></div>
+
+  <main class="main">
+    <div class="topbar">
+      <button class="menu-button" id="menu-button" type="button" aria-controls="sidebar">Chats</button>
+      <div class="topbar-title" id="topbar-title">Knot</div>
+    </div>
+    <div class="scroller" id="scroller">
+      <div class="column" id="messages"></div>
+    </div>
+    <div class="composer-wrap">
+      <form class="composer" id="composer">
+        <div class="composer-box">
+          <textarea id="input" rows="1" placeholder="Message Nexus" aria-label="Message"></textarea>
+          <button class="btn" id="send" type="submit">Send</button>
+        </div>
+        <div class="composer-hint">Enter to send, Shift+Enter for a new line</div>
+      </form>
+    </div>
+  </main>
+
+  <script src="/vendor/marked.min.js"></script>
+  <script src="/vendor/purify.min.js"></script>
+  <script src="/vendor/highlight.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

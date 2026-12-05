@@ -1,0 +1,52 @@
+/* Knot theme: every color and font used by the UI lives here. Retune freely. */
+:root {
+  /* Brand palette */
+  --knot-green: #0F3D2E;
+  --knot-green-soft: #1B5A44;
+  --cream: #F6F0E1;
+  --paper: #FBF8F1;
+  --ink: #1E1E1A;
+  --muted: #6B6A60;
+  --orange: #D9772B;
+  --rule: #E2DCCB;
+
+  /* Derived roles */
+  --page-bg: var(--paper);
+  --text: var(--ink);
+  --text-muted: var(--muted);
+  --sidebar-bg: var(--knot-green);
+  --sidebar-text: var(--cream);
+  --sidebar-muted: #B9C7BD;
+  --sidebar-hover: var(--knot-green-soft);
+  --sidebar-rule: #2C6A52;
+  --label: var(--orange);
+  --callout-bg: var(--cream);
+  --user-block-bg: #F1EBDC;
+  --input-bg: #FFFFFF;
+  --button-bg: var(--knot-green);
+  --button-text: var(--cream);
+  --button-hover: var(--knot-green-soft);
+  --link: var(--knot-green-soft);
+  --table-head-bg: var(--knot-green);
+  --table-head-text: var(--cream);
+  --code-bg: #F3EEE2;
+  --code-text: var(--ink);
+  --error: #9B2C1F;
+  --error-bg: #FBEDE8;
+  --focus: var(--orange);
+  --overlay: rgba(30, 30, 26, 0.35);
+
+  /* Syntax highlighting (highlight.js classes) */
+  --hl-keyword: #0F3D2E;
+  --hl-string: #8A4B12;
+  --hl-number: #A85A1C;
+  --hl-comment: #8C8A7E;
+  --hl-title: #1B5A44;
+  --hl-attr: #5B4A8A;
+  --hl-builtin: #2E5F7A;
+
+  /* Fonts */
+  --font-serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --font-ui: -apple-system, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+}

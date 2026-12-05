@@ -1,0 +1,23 @@
+# API Keys and Secrets
+.env
+
+# Virtual Environments
+venv/
+env/
+.venv/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Local Browser Profiles (Protects your Twitter cookies!)
+nexus_chrome_profile/
+
+# Downloaded research papers
+Nexus_Research_Papers/
+
+# Web UI database (default lives in %LOCALAPPDATA%\Nexus, but ignore any local copy)
+nexus.db
+nexus.db-wal
+nexus.db-shm
+*.db
