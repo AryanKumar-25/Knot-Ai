@@ -1,78 +1,111 @@
-Project Nexus | Multilevel Autonomous Personal Agent
+# Project Nexus
 
-Project Nexus is a highly advanced, autonomous personal assistant engineered to execute complex digital workflows. Unlike standard chatbots that rely entirely on text APIs, Nexus is built with a multilevel routing architecture that allows it to physically interact with graphical user interfaces (GUIs), conduct deep-dive web research, and execute secure cloud code.
+A personal AI agent that acts instead of just chatting. Give it a task and it picks a tool: web search, page reading, a PyPI version lookup, Python in a cloud sandbox, or a real browser. It remembers the conversation, and it asks for your approval before it touches your browser or a cloud desktop.
 
-It bridges the gap between digital reasoning and physical execution.
+Built with LangGraph and Google Gemini. It has a Knot-themed web chat and a terminal chat.
 
-Core Architecture & Multilevel Routing
-Nexus operates on a directed graph architecture utilizing LangGraph. A single Gemini model (GEMINI_MODEL, default gemini-3.5-flash) powers the whole system:
+## What it can do
 
-The Manager/Router Node: the model analyzes natural language requests, decides which tool to call, and loops until the task is done (at most 4 tool calls per question). Conversation memory is kept per chat by a LangGraph checkpointer.
+| Tool | What it does |
+|---|---|
+| `duckduckgo_search` | Web search. Returns title, URL and summary for the top results. |
+| `pypi_package_info` | Exact latest version and release date of a Python package, read straight from PyPI. Use this for "latest version" questions. |
+| `scrape_website` | Opens a page in Chrome and reads its text (first 15,000 characters). |
+| `download_paper` | Saves an open-access PDF (for example from arXiv) to `Nexus_Research_Papers/`. |
+| `run_python_code` | Runs Python in an isolated E2B cloud sandbox and returns the printed output. |
+| `visible_web_surfer` | Drives a real Chrome browser with your saved logins (via browser-use). **Needs your approval every time.** |
+| `cloud_computer_action` | Controls an E2B cloud Linux desktop. **Needs your approval every time.** |
 
-The Tools Node: executes the chosen tool (search, PyPI lookup, scraping, paper download, E2B code sandbox, E2B cloud desktop, or local browser). For browser automation, the visible_web_surfer tool hands the task to browser-use (running the same Gemini model), which handles reading the page and clicking; there is no separate vision model node.
+## How it works
 
-Approval gate: visible_web_surfer and cloud_computer_action never run without your explicit approval. The graph pauses (LangGraph interrupt) and asks you first: Approve / Cancel in the web UI, y/n in the terminal.
+One Gemini model sits in a LangGraph loop: it reads the conversation, decides whether to call a tool, runs it, and repeats until it can answer.
 
-Code layout:
-- nexus_core.py: tools, system prompt, tool budget and the graph (build_app)
-- cli.py: terminal chat (python agent_graph.py still works and starts it)
-- server.py: web chat server (FastAPI) serving the Knot-themed UI in web/
-- web/theme.css: every color and font of the UI, as CSS variables
+- **Memory:** each chat keeps its history. The web UI saves chats in a local SQLite file, so they survive restarts. The terminal chat keeps memory only for the session.
+- **Tool budget:** at most 4 tool results per question. After that the model can't call more tools and must answer with what it has, saying what is unverified.
+- **Approval gate:** before `visible_web_surfer` or `cloud_computer_action` runs, the graph pauses and shows you the exact task. Approve or Cancel in the web UI, `y/n` in the terminal. Nothing runs without a yes.
+- **Errors:** if Gemini rejects a request, you see Google's real error message, and the chat keeps working.
 
-Key Capabilities
+## Setup
 
-1. Physical Browser Automation & Social Delegation
+You need Python. It was built and tested on Python 3.13.
 
-Nexus does not just scrape APIs; it drives a physical Chromium browser. 
-Bot Evasion & State Persistence: Utilizes persistent local Chrome profiles to maintain session cookies, bypassing standard headless-browser bot detectors.
-
-Social Media Management:Can autonomously navigate to platforms like X (Twitter), LinkedIn, or GitHub, compose context-aware posts, and publish them on the user's behalf.
-
-2. Deep Web Research & Document Extraction
-Capable of breaking down complex research queries into multi-step execution plans. 
-Autonomously navigates search engines to bypass SEO spam and find primary sources.
-Identifies, downloads, and processes critical documentation (e.g., academic PDFs, technical whitepapers, and financial reports) directly to the local machine.
-
-3. Secure Cloud Execution (E2B Sandbox)
-For complex data analysis or mathematical reasoning, Nexus drops into a secure environment.
-Integrates an E2B Cloud Sandbox, allowing the agent to autonomously write, execute, and debug Python scripts in a headless Linux environment.
-Instantly verifies its own logic and mathematical outputs before returning the final result to the user.
-Tech Stack
-Agentic Framework: LangGraph
-Browser Automation: browser-use / Playwright 
-Execution Sandbox: E2B Code Interpreter / E2B Desktop
-LLM Integrations: Google Gemini (langchain-google-genai)
-Web UI: FastAPI + plain HTML/CSS/JS (marked, DOMPurify and highlight.js vendored in web/vendor)
-Setup & Execution 
-1. Clone the repository and install dependencies:
+1. Clone the repo and go into the folder that contains `server.py`:
 ```bash
-git clone https://github.com/shivamsingh6991/Project-Nexus.git
-cd Project-Nexus
+git clone https://github.com/AryanKumar-25/Knot-Ai.git
+cd Knot-Ai/nexus
+```
+
+2. Create a virtual environment and install the packages:
+```bash
+python -m venv venv
+venv\Scripts\activate          # Windows PowerShell: venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 playwright install chromium
 ```
+Don't keep the venv inside a OneDrive or Dropbox folder: syncing thousands of files makes it slow.
 
-2. Environment Configuration:
-Create a .env file in the root directory. Add the required API keys and configure the telemetry bypass to prevent dependency collisions:
-GOOGLE_API_KEY="your_api_key_here"
-GEMINI_MODEL="gemini-3.5-flash"
-E2B_API_KEY="your_e2b_key_here"
+3. Get two keys:
+- **Gemini:** a free key from aistudio.google.com/apikey
+- **E2B:** a key from e2b.dev (needed for the code sandbox and cloud desktop)
+
+4. Create a file named `.env` in this folder:
+```
+GOOGLE_API_KEY=your_gemini_key
+E2B_API_KEY=your_e2b_key
 ANONYMIZED_TELEMETRY=false
+```
+`.env` is in `.gitignore`. Never commit it.
 
-Optional settings:
-NEXUS_CHROME_PROFILE="C:\path\to\nexus_chrome_profile"   (persistent browser profile used by login_setup.py and the agent; defaults to nexus_chrome_profile next to the scripts)
-NEXUS_DB_PATH="C:\path\to\nexus.db"                       (web UI chats and memory; defaults to %LOCALAPPDATA%\Nexus\nexus.db, outside OneDrive because sync locks SQLite files)
-NEXUS_PORT=8000                                           (web UI port)
-NEXUS_FAKE_LLM=1                                          (test mode: canned streaming replies and fake tools, no API key or network needed)
+## Run it
 
-3. Run the web chat:
+Web chat:
 ```bash
 python server.py
 ```
-Then open http://127.0.0.1:8000 (the server only listens on 127.0.0.1).
+Open http://127.0.0.1:8000. The server only listens on your own computer.
 
-Or run the terminal chat:
+Terminal chat:
 ```bash
 python cli.py
 ```
+Type `exit` or `quit` to leave.
 
+## Optional settings (in `.env`)
+
+| Setting | Default | What it does |
+|---|---|---|
+| `GEMINI_MODEL` | `gemini-3.5-flash` | Which Gemini model to use. If you get "model not found", pick a current Flash model from AI Studio. |
+| `NEXUS_PORT` | `8000` | Port for the web chat. |
+| `NEXUS_DB_PATH` | `%LOCALAPPDATA%\Nexus\nexus.db` | Where web chats are stored. Kept outside OneDrive on purpose, because sync locks SQLite files. |
+| `NEXUS_CHROME_PROFILE` | `nexus_chrome_profile/` next to the scripts | The Chrome profile the browser tool uses. |
+| `NEXUS_FAKE_LLM` | off | Set to `1` for a test mode with canned replies and fake tools. No API key or network needed. Good for trying the UI. |
+
+## Logging in for the browser tool
+
+`visible_web_surfer` uses a saved Chrome profile so it stays logged in to sites. To set it up once:
+```bash
+python login_setup.py
+```
+Chrome opens for 3 minutes. Log in to the sites you want, then it closes and saves the profile. Only log in to accounts you are comfortable letting the agent use. The profile folder is in `.gitignore`.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `nexus_core.py` | The tools, the system prompt, the tool budget, the approval gate and the graph |
+| `server.py` | FastAPI server for the web chat |
+| `cli.py` | Terminal chat (`agent_graph.py` is a thin shortcut to it) |
+| `web/` | The chat UI: plain HTML, CSS and JavaScript. `web/theme.css` holds every color and font |
+| `login_setup.py` | One-time login helper for the browser profile |
+
+## Things to know
+
+- **Check the approval card.** It shows the task you are approving. Once you approve, the browser agent works on its own inside that task, using your logged-in accounts. Read it before you click.
+- **Answers can be wrong.** The search tool only returns short snippets. For package versions use the PyPI tool. For anything important, open the sources yourself.
+- **Free-tier limits.** Gemini and E2B free tiers have rate limits, so heavy use can slow down or fail.
+- **`scrape_website` opens a visible Chrome window.** That is normal, and it closes by itself.
+- **Pinned versions.** `browser-use` pins `google-genai`, so `langchain-google-genai` must stay on the 4.4.x line. Don't upgrade it on its own.
+
+## Built with
+
+LangGraph, Google Gemini (`langchain-google-genai`), browser-use and Playwright, E2B (code interpreter and desktop), FastAPI. The web UI uses marked, DOMPurify and highlight.js, which are included in `web/vendor`.
