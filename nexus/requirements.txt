@@ -11,3 +11,5 @@ playwright
 fastapi
 uvicorn
 langgraph-checkpoint-sqlite
+defusedxml
+tzdata

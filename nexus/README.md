@@ -79,6 +79,20 @@ Type `exit` or `quit` to leave.
 | `NEXUS_DB_PATH` | `%LOCALAPPDATA%\Nexus\nexus.db` | Where web chats are stored. Kept outside OneDrive on purpose, because sync locks SQLite files. |
 | `NEXUS_CHROME_PROFILE` | `nexus_chrome_profile/` next to the scripts | The Chrome profile the browser tool uses. |
 | `NEXUS_FAKE_LLM` | off | Set to `1` for a test mode with canned replies and fake tools. No API key or network needed. Good for trying the UI. |
+| `NEXUS_MEMORY_PATH` | `%LOCALAPPDATA%\Nexus\memory.db` | Where notes, searchable history and the tool cache are stored (shared by the web chat and the terminal). |
+| `NEXUS_TIMEZONE` | the computer's timezone | IANA name such as `Asia/Kolkata`, for the date Nexus is given. |
+| `NEXUS_CACHE_TTL_DUCKDUCKGO_SEARCH` | `21600` (6 h) | Seconds a cached search result is reused. |
+| `NEXUS_CACHE_TTL_NEWS_HEADLINES` | `900` (15 min) | Seconds cached headlines are reused. |
+| `NEXUS_CACHE_TTL_PYPI_PACKAGE_INFO` | `3600` (1 h) | Seconds a cached PyPI result is reused. |
+
+## Memory and cache
+
+- **Notes.** Say "remember ..." and Nexus saves a short note; "forget ..." deletes it. Notes are added to the prompt as data on each message, so new chats know them. Nexus only saves what you said yourself, never web or tool content, and it refuses anything that looks like a key, password, card or ID number.
+- **History.** Finished turns are indexed so you can ask things like "what did I search about X last week".
+- **Tool cache.** Search, news and PyPI results are reused for a while (see the TTLs above). Cached results are labeled with their age, and "search again", "refresh", "latest" or "live" forces a fresh lookup. The Refresh button on a cached tool row does the same.
+- **Private chat.** Tick "Private chat" under the message box: that chat neither reads nor saves memory, history or cache.
+- **Memory view** (sidebar): see, delete, clear or export notes, turn memory off, and see cache hits, misses and hit rate.
+- Everything stays in the local SQLite file. Nothing from memory is sent anywhere except into the model prompt for the current message.
 
 ## Logging in for the browser tool
 
@@ -93,6 +107,7 @@ Chrome opens for 3 minutes. Log in to the sites you want, then it closes and sav
 | File | Purpose |
 |---|---|
 | `nexus_core.py` | The tools, the system prompt, the tool budget, the approval gate and the graph |
+| `nexus_memory.py` | Notes, tool-result cache and searchable history in one SQLite file (no Nexus imports, reusable) |
 | `server.py` | FastAPI server for the web chat |
 | `cli.py` | Terminal chat (`agent_graph.py` is a thin shortcut to it) |
 | `web/` | The chat UI: plain HTML, CSS and JavaScript. `web/theme.css` holds every color and font |

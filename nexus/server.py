@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -23,6 +23,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 import nexus_core as core
+from nexus_memory import MemoryStore, default_memory_path
 
 HERE = Path(__file__).resolve().parent
 WEB_DIR = HERE / "web"
@@ -54,25 +55,37 @@ class ChatStore:
         with self.lock, self.conn:
             self.conn.execute("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, "
                               "created_at REAL NOT NULL, updated_at REAL NOT NULL)")
+            columns = {r[1] for r in self.conn.execute("PRAGMA table_info(chats)")}
+            if "private" not in columns:  # added with memory; older databases get it here
+                self.conn.execute("ALTER TABLE chats ADD COLUMN private INTEGER NOT NULL DEFAULT 0")
+
+    _COLS = "id, title, created_at, updated_at, private"
+
+    @staticmethod
+    def _row(r) -> dict:
+        return {"id": r[0], "title": r[1], "created_at": r[2], "updated_at": r[3], "private": bool(r[4])}
 
     def list(self) -> list[dict]:
         with self.lock:
-            rows = self.conn.execute("SELECT id, title, created_at, updated_at FROM chats "
-                                     "ORDER BY updated_at DESC").fetchall()
-        return [{"id": r[0], "title": r[1], "created_at": r[2], "updated_at": r[3]} for r in rows]
+            rows = self.conn.execute(f"SELECT {self._COLS} FROM chats ORDER BY updated_at DESC").fetchall()
+        return [self._row(r) for r in rows]
 
     def get(self, chat_id: str) -> Optional[dict]:
         with self.lock:
-            r = self.conn.execute("SELECT id, title, created_at, updated_at FROM chats WHERE id = ?",
-                                  (chat_id,)).fetchone()
-        return {"id": r[0], "title": r[1], "created_at": r[2], "updated_at": r[3]} if r else None
+            r = self.conn.execute(f"SELECT {self._COLS} FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return self._row(r) if r else None
 
-    def create(self) -> dict:
-        chat = {"id": uuid.uuid4().hex, "title": DEFAULT_TITLE, "created_at": time.time(), "updated_at": time.time()}
+    def create(self, private: bool = False) -> dict:
+        chat = {"id": uuid.uuid4().hex, "title": DEFAULT_TITLE, "created_at": time.time(), "updated_at": time.time(),
+                "private": bool(private)}
         with self.lock, self.conn:
-            self.conn.execute("INSERT INTO chats VALUES (?, ?, ?, ?)",
-                              (chat["id"], chat["title"], chat["created_at"], chat["updated_at"]))
+            self.conn.execute(f"INSERT INTO chats ({self._COLS}) VALUES (?, ?, ?, ?, ?)",
+                              (chat["id"], chat["title"], chat["created_at"], chat["updated_at"], int(chat["private"])))
         return chat
+
+    def set_private(self, chat_id: str, private: bool) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("UPDATE chats SET private = ? WHERE id = ?", (int(private), chat_id))
 
     def set_title(self, chat_id: str, title: str) -> None:
         with self.lock, self.conn:
@@ -106,15 +119,28 @@ class ResumeBody(BaseModel):
     approved: bool
 
 
-def create_app(db_path: Optional[Path] = None) -> FastAPI:
-    core.load_env()  # before reading NEXUS_DB_PATH / GEMINI_MODEL
+class CreateChatBody(BaseModel):
+    private: bool = False
+
+
+class ChatSettingsBody(BaseModel):
+    private: bool
+
+
+class MemorySettingsBody(BaseModel):
+    enabled: bool
+
+
+def create_app(db_path: Optional[Path] = None, memory_path: Optional[Path] = None) -> FastAPI:
+    core.load_env()  # before reading NEXUS_DB_PATH / NEXUS_MEMORY_PATH / GEMINI_MODEL
     db_path = Path(db_path) if db_path else default_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     saver = SqliteSaver(_connect(db_path))
     saver.setup()
     store = ChatStore(_connect(db_path))
-    graph = core.build_app(saver)
+    memory = MemoryStore(Path(memory_path) if memory_path else default_memory_path())
+    graph = core.build_app(saver, memory=memory)
     runs: dict[str, Run] = {}
     runs_lock = threading.Lock()
 
@@ -122,9 +148,12 @@ def create_app(db_path: Optional[Path] = None) -> FastAPI:
     # Only answer requests addressed to this machine (blocks DNS-rebinding from web pages)
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     api.state.db_path = db_path
+    api.state.memory_path = memory.path
 
     def config_for(chat_id: str) -> dict:
-        return {"configurable": {"thread_id": chat_id}}
+        chat = store.get(chat_id) or {}
+        return {"configurable": {"thread_id": chat_id, "chat_id": chat_id,
+                                 "chat_title": chat.get("title", ""), "private": bool(chat.get("private"))}}
 
     def require_chat(chat_id: str) -> dict:
         chat = store.get(chat_id)
@@ -173,6 +202,8 @@ def create_app(db_path: Optional[Path] = None) -> FastAPI:
                 try:
                     if status == "complete" and core.pending_approval(graph, config):
                         status = "awaiting_approval"
+                    if status == "complete":
+                        core.record_turn(graph, memory, config)  # searchable history (skips private chats)
                     store.touch(chat_id)
                 except Exception:
                     pass
@@ -198,15 +229,23 @@ def create_app(db_path: Optional[Path] = None) -> FastAPI:
     # ---------------- API ----------------
     @api.get("/api/config")
     def get_config():
-        return {"model": core.model_label(), "fake": core.fake_mode()}
+        return {"model": core.model_label(), "fake": core.fake_mode(), "memory_enabled": memory.memory_enabled()}
 
     @api.get("/api/chats")
     def list_chats():
         return store.list()
 
     @api.post("/api/chats")
-    def create_chat():
-        return store.create()
+    def create_chat(body: Optional[CreateChatBody] = None):
+        return store.create(private=bool(body and body.private))
+
+    @api.patch("/api/chats/{chat_id}")
+    def update_chat(chat_id: str, body: ChatSettingsBody):
+        require_chat(chat_id)
+        store.set_private(chat_id, body.private)
+        if body.private:  # a private chat leaves nothing in the searchable history
+            memory.delete_chat_history(chat_id)
+        return store.get(chat_id)
 
     @api.get("/api/chats/{chat_id}")
     def get_chat(chat_id: str):
@@ -229,6 +268,7 @@ def create_app(db_path: Optional[Path] = None) -> FastAPI:
             await asyncio.to_thread(run.done.wait, 20)
         store.delete(chat_id)
         saver.delete_thread(chat_id)
+        memory.delete_chat_history(chat_id)
         return {"ok": True}
 
     @api.post("/api/chats/{chat_id}/messages")
@@ -267,6 +307,36 @@ def create_app(db_path: Optional[Path] = None) -> FastAPI:
             run.stop.set()
         return {"ok": True}
 
+    # ---------------- Memory ----------------
+    @api.get("/api/memory")
+    def get_memory():
+        return {"enabled": memory.memory_enabled(), "notes": [n.to_dict() for n in memory.list_notes()],
+                "stats": memory.stats()}
+
+    @api.put("/api/memory/settings")
+    def set_memory_settings(body: MemorySettingsBody):
+        memory.set_memory_enabled(body.enabled)
+        return {"enabled": memory.memory_enabled()}
+
+    @api.delete("/api/memory/notes/{note_id}")
+    def delete_note(note_id: int):
+        if not memory.delete_note(note_id):
+            raise HTTPException(404, "Note not found.")
+        return {"ok": True}
+
+    @api.delete("/api/memory/notes")
+    def clear_notes():
+        return {"deleted": memory.clear_notes()}
+
+    @api.get("/api/memory/export")
+    def export_notes():
+        data = {"exported_at": time.time(), "notes": [n.to_dict() for n in memory.list_notes()]}
+        return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="nexus-notes.json"'})
+
+    @api.delete("/api/memory/cache")
+    def clear_cache():
+        return {"deleted": memory.clear_cache()}
+
     api.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
     return api
 
@@ -275,5 +345,7 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.getenv("NEXUS_PORT", "8000"))
     application = create_app()
-    print(f"Project Nexus web UI: http://{HOST}:{port}  (database: {application.state.db_path})")
+    print(f"Project Nexus web UI: http://{HOST}:{port}")
+    print(f"  chats:  {application.state.db_path}")
+    print(f"  memory: {application.state.memory_path}")
     uvicorn.run(application, host=HOST, port=port)

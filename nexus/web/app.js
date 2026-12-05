@@ -16,14 +16,21 @@
     menu: document.getElementById("menu-button"),
     backdrop: document.getElementById("backdrop"),
     topTitle: document.getElementById("topbar-title"),
+    openMemory: document.getElementById("open-memory"),
+    memoryState: document.getElementById("memory-state"),
+    privateToggle: document.getElementById("private-toggle"),
   };
   const DEFAULT_HINT = "Enter to send, Shift+Enter for a new line";
+  const PRIVATE_HINT = "Private chat: Nexus does not read or save memory or history here";
+  const REFRESHABLE = { duckduckgo_search: "query", news_headlines: "topic" };
 
   const state = {
     chatId: null,          // chat shown in the main area
     chats: [],
     streams: new Map(),    // chatId -> AbortController for a running request
     pendingApproval: false,
+    private: false,        // private flag of the chat shown (or of the next new chat)
+    view: "chat",          // "chat" or "memory"
   };
 
   // ---------------- Markdown (sanitized) ----------------
@@ -105,6 +112,14 @@
     if (force || nearBottom()) els.scroller.scrollTop = els.scroller.scrollHeight;
   }
 
+  function ageText(epochSeconds) {
+    const secs = Math.max(0, Date.now() / 1000 - epochSeconds);
+    if (secs < 60) return "under 1 min ago";
+    if (secs < 3600) return Math.floor(secs / 60) + " min ago";
+    if (secs < 86400) return Math.floor(secs / 3600) + " h ago";
+    return Math.floor(secs / 86400) + " d ago";
+  }
+
   // ---------------- Assistant turn view ----------------
   const TOOL_STATES = { done: "Done", declined: "Declined", error: "Error", not_run: "Not run", awaiting: "Waiting for approval" };
 
@@ -181,23 +196,34 @@
         head.setAttribute("aria-expanded", String(open));
         chevron.textContent = open ? "-" : "+";
       });
-      box.append(head, body);
+      const headRow = el("div", "tool-head-row");
+      const refresh = el("button", "refresh-button", "Refresh");
+      refresh.type = "button";
+      refresh.title = "Run this again with live data (skips the cache)";
+      headRow.append(head, refresh);
+      box.append(headRow, body);
       this.root.appendChild(box);
-      const view = { box, spinner, text, status, result, resultLabel, label: part.label || part.name };
+      const view = { box, spinner, text, status, result, resultLabel, refresh, label: part.label || part.name,
+                     name: part.name, input: part.input, cache: part.cache || null };
+      refresh.addEventListener("click", () => refreshTool(view));
       this.tools.set(part.id, view);
-      this.setToolStatus(part.id, part.status || "running", part.output);
+      this.setToolStatus(part.id, part.status || "running", part.output, part.cache);
       scrollToBottom();
       return view;
     }
-    setToolStatus(id, status, output) {
+    setToolStatus(id, status, output, cache) {
       const v = this.tools.get(id);
       if (!v) return;
+      if (cache !== undefined) v.cache = cache || null;
       const running = status === "running";
+      const cached = status === "done" && v.cache && v.cache.hit;
       v.spinner.style.display = running ? "" : "none";
       v.text.textContent = running ? v.label + "..." : v.label;
-      v.status.textContent = TOOL_STATES[status] || "";
-      v.status.className = "tool-state " + status;
+      v.status.textContent = cached ? "cached, " + ageText(v.cache.fetched_at) : (TOOL_STATES[status] || "");
+      v.status.className = "tool-state " + status + (cached ? " cached" : "");
       v.box.dataset.status = status;
+      v.box.classList.toggle("cached", Boolean(cached));
+      v.refresh.style.display = cached && REFRESHABLE[v.name] ? "" : "none";
       const hasOutput = output !== undefined && output !== null;
       if (hasOutput) v.result.textContent = output;
       v.result.style.display = hasOutput ? "" : "none";
@@ -308,6 +334,7 @@
     try {
       const cfg = await api("/api/config");
       els.modelName.textContent = cfg.model;
+      els.memoryState.textContent = cfg.memory_enabled ? "on" : "off";
     } catch (_) {
       els.modelName.textContent = "unknown";
     }
@@ -334,7 +361,9 @@
       del.type = "button";
       del.setAttribute("aria-label", "Delete chat: " + chat.title);
       del.addEventListener("click", () => deleteChat(chat));
-      li.append(open, del);
+      li.append(open);
+      if (chat.private) li.append(el("span", "chat-tag", "private"));
+      li.append(del);
       els.chatList.appendChild(li);
     }
     const current = state.chats.find((c) => c.id === state.chatId);
@@ -355,7 +384,9 @@
   }
 
   function newChat() {
+    leaveMemoryView();
     state.chatId = null;
+    setPrivate(false);
     history.replaceState(null, "", location.pathname);
     showEmptyState();
     setPendingApproval(false);
@@ -365,12 +396,14 @@
   }
 
   async function openChat(id) {
+    leaveMemoryView();
     state.chatId = id;
     renderChatList();
     updateComposer();
     try {
       const chat = await api("/api/chats/" + id);
       if (state.chatId !== id) return;
+      setPrivate(chat.private);
       renderChat(chat);
     } catch (e) {
       if (state.chatId !== id) return;
@@ -380,8 +413,166 @@
   }
 
   function routeFromHash() {
+    if (location.hash === "#/memory") { openMemory(); return; }
     const m = location.hash.match(/^#\/c\/([0-9a-f]+)$/);
     if (m) openChat(m[1]); else newChat();
+  }
+
+  // ---------------- Private chat ----------------
+  function setPrivate(on) {
+    state.private = Boolean(on);
+    els.privateToggle.checked = state.private;
+    updateComposer();
+  }
+
+  els.privateToggle.addEventListener("change", async () => {
+    const want = els.privateToggle.checked;
+    if (!state.chatId) { setPrivate(want); return; }  // applied when the chat is created
+    try {
+      await api("/api/chats/" + state.chatId, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ private: want }),
+      });
+      setPrivate(want);
+      loadChats();
+    } catch (e) {
+      setPrivate(!want);
+      alert("Could not change the private setting: " + e.message);
+    }
+  });
+
+  // ---------------- Cached tool rows ----------------
+  function refreshTool(view) {
+    const arg = REFRESHABLE[view.name];
+    if (!arg || isGenerating() || state.pendingApproval || !state.chatId) return;
+    const value = view.input && typeof view.input === "object" ? (view.input[arg] || "") : "";
+    sendMessage("Refresh with live data: " + view.name + ' "' + value + '"');
+  }
+
+  // ---------------- Memory view ----------------
+  function leaveMemoryView() {
+    if (state.view !== "memory") return;
+    state.view = "chat";
+    els.body.classList.remove("memory-view");
+    els.openMemory.classList.remove("active");
+  }
+
+  async function openMemory() {
+    state.view = "memory";
+    state.chatId = null;
+    els.body.classList.add("memory-view");
+    els.openMemory.classList.add("active");
+    els.topTitle.textContent = "Memory";
+    renderChatList();
+    els.topTitle.textContent = "Memory";
+    let data;
+    try {
+      data = await api("/api/memory");
+    } catch (e) {
+      els.messages.replaceChildren(el("div", "error-line", "Error: " + e.message));
+      return;
+    }
+    if (state.view !== "memory") return;
+    renderMemory(data);
+  }
+
+  function renderMemory(data) {
+    const page = el("div", "memory-page");
+    page.append(el("h1", null, "Memory"));
+    page.append(el("p", "memory-intro", "Notes you told Nexus, kept on this computer only. They are added to the prompt " +
+      "as data for each new message. Private chats never read or save memory."));
+
+    // On / off
+    const sw = el("div", "callout memory-switch");
+    sw.append(el("span", "label", "Memory"));
+    const swText = el("div", "memory-switch-text", data.enabled
+      ? "On. Nexus can read and save notes and search your past chats."
+      : "Off. Nexus does not read or save notes or search past chats.");
+    const swButton = el("button", "btn secondary", data.enabled ? "Turn off" : "Turn on");
+    swButton.type = "button";
+    swButton.id = "memory-toggle";
+    swButton.addEventListener("click", async () => {
+      await api("/api/memory/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ enabled: !data.enabled }) });
+      loadConfig();
+      openMemory();
+    });
+    sw.append(swText, swButton);
+    page.append(sw);
+
+    // Notes
+    const head = el("div", "memory-section-head");
+    head.append(el("h2", null, "Notes (" + data.notes.length + ")"));
+    const actions = el("div", "memory-actions");
+    const exportLink = el("a", "btn secondary", "Export JSON");
+    exportLink.href = "/api/memory/export";
+    exportLink.setAttribute("download", "nexus-notes.json");
+    const clearAll = el("button", "btn secondary", "Clear all");
+    clearAll.type = "button";
+    clearAll.disabled = !data.notes.length;
+    clearAll.addEventListener("click", async () => {
+      if (!confirm("Delete all " + data.notes.length + " notes? This cannot be undone.")) return;
+      await api("/api/memory/notes", { method: "DELETE" });
+      openMemory();
+    });
+    actions.append(exportLink, clearAll);
+    head.append(actions);
+    page.append(head);
+
+    if (!data.notes.length) {
+      page.append(el("p", "memory-empty", 'No notes yet. In a chat, say "remember ..." to add one.'));
+    }
+    for (const note of data.notes) {
+      const card = el("div", "callout note-card");
+      card.dataset.id = note.id;
+      card.append(el("span", "label", note.kind));
+      card.append(el("div", "note-text", note.text));
+      const meta = el("div", "note-meta");
+      meta.append(el("span", null, "Saved " + new Date(note.created_at * 1000).toLocaleString()));
+      const del = el("button", "link-button", "Delete");
+      del.type = "button";
+      del.setAttribute("aria-label", "Delete note: " + note.text);
+      del.addEventListener("click", async () => {
+        await api("/api/memory/notes/" + note.id, { method: "DELETE" });
+        openMemory();
+      });
+      meta.append(del);
+      card.append(meta);
+      page.append(card);
+    }
+
+    // Cache stats
+    const c = data.stats.cache;
+    page.append(el("h2", null, "Tool cache"));
+    const stats = el("div", "callout cache-stats");
+    stats.append(el("span", "label", "Cache"));
+    const grid = el("dl", "stat-grid");
+    const items = [
+      ["Entries", c.entries], ["Hits", c.hits], ["Misses", c.misses],
+      ["Hit rate", (c.hit_rate * 100).toFixed(1) + "%"], ["Size", formatBytes(c.bytes)],
+      ["Characters saved", c.chars_saved.toLocaleString()],
+    ];
+    for (const [k, v] of items) {
+      const cell = el("div", "stat");
+      cell.append(el("dt", null, k), el("dd", null, String(v)));
+      grid.append(cell);
+    }
+    stats.append(grid);
+    stats.append(el("div", "memory-intro", "Search results are reused for 6 hours, news for 15 minutes and PyPI for " +
+      "1 hour. Errors and empty results are never cached."));
+    const clearCache = el("button", "btn secondary", "Clear cache");
+    clearCache.type = "button";
+    clearCache.addEventListener("click", async () => { await api("/api/memory/cache", { method: "DELETE" }); openMemory(); });
+    stats.append(clearCache);
+    page.append(stats);
+
+    els.messages.replaceChildren(page);
+    els.scroller.scrollTop = 0;
+  }
+
+  function formatBytes(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1024 / 1024).toFixed(1) + " MB";
   }
 
   // ---------------- Streaming ----------------
@@ -438,7 +629,7 @@
     switch (ev.type) {
       case "token": turn.appendText(ev.text); break;
       case "tool_start": turn.addTool({ ...ev, status: "running" }); break;
-      case "tool_end": turn.setToolStatus(ev.id, ev.status, ev.output); break;
+      case "tool_end": turn.setToolStatus(ev.id, ev.status, ev.output, ev.cache); break;
       case "notice": turn.addNotice(ev.text); break;
       case "approval": turn.addApproval(ev, chatId); break;
       case "error": turn.addError(ev.message); break;
@@ -450,7 +641,10 @@
     let chatId = state.chatId;
     if (!chatId) {
       try {
-        const chat = await api("/api/chats", { method: "POST" });
+        const chat = await api("/api/chats", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ private: state.private }),
+        });
         chatId = chat.id;
       } catch (e) {
         addUserTurn(text);
@@ -482,7 +676,8 @@
     els.send.disabled = !generating && state.pendingApproval;
     els.hint.textContent = state.pendingApproval && !generating
       ? "Approve or cancel the action above before sending a new message"
-      : DEFAULT_HINT;
+      : (state.private ? PRIVATE_HINT : DEFAULT_HINT);
+    els.composer.classList.toggle("is-private", state.private);
   }
 
   function autoGrow() {
@@ -521,6 +716,7 @@
   els.menu.addEventListener("click", () => els.body.classList.toggle("sidebar-open"));
   els.backdrop.addEventListener("click", closeSidebar);
   els.newChat.addEventListener("click", () => { closeSidebar(); newChat(); });
+  els.openMemory.addEventListener("click", () => { closeSidebar(); location.hash = "#/memory"; });
   window.addEventListener("hashchange", routeFromHash);
 
   // ---------------- Start ----------------

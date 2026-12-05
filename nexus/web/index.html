@@ -11,9 +11,13 @@
   <aside class="sidebar" id="sidebar" aria-label="Chats">
     <div class="wordmark">Knot</div>
     <button class="new-chat" id="new-chat" type="button">New chat</button>
+    <button class="new-chat nav-memory" id="open-memory" type="button">Memory</button>
     <div class="chat-list-label">Chats</div>
     <ul class="chat-list" id="chat-list"></ul>
-    <div class="sidebar-footer">Model <span class="model" id="model-name">...</span></div>
+    <div class="sidebar-footer">
+      <div>Model <span class="model" id="model-name">...</span></div>
+      <div>Memory <span class="model" id="memory-state">...</span></div>
+    </div>
   </aside>
   <div class="backdrop" id="backdrop"></div>
 
@@ -31,7 +35,10 @@
           <textarea id="input" rows="1" placeholder="Message Nexus" aria-label="Message"></textarea>
           <button class="btn" id="send" type="submit">Send</button>
         </div>
-        <div class="composer-hint">Enter to send, Shift+Enter for a new line</div>
+        <div class="composer-foot">
+          <label class="private-toggle"><input type="checkbox" id="private-toggle"> Private chat</label>
+          <div class="composer-hint">Enter to send, Shift+Enter for a new line</div>
+        </div>
       </form>
     </div>
   </main>
